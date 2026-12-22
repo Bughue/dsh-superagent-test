@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 DEFAULT_DATA_FILE = Path(__file__).resolve().parent / "data" / "rates.json"
@@ -75,11 +76,22 @@ def load_rate_table(path: Path | str = DEFAULT_DATA_FILE) -> RateTable:
     )
 
 
-def rate_date_for(when: datetime) -> date:
-    """Return the calendar date whose daily rate applies at ``when``."""
+def _rate_timezone(name: str) -> ZoneInfo:
+    """Resolve the IANA timezone that defines the rate feed's calendar days."""
+    try:
+        return ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise FxError(f"unknown rate source timezone: {name!r}") from exc
+
+
+def rate_date_for(when: datetime, timezone: str = "UTC") -> date:
+    """Return the rate-feed calendar date in ``timezone`` at ``when``.
+
+    ``timezone`` defaults to UTC to match the bundled rate feed.
+    """
     if when.tzinfo is None:
         when = when.astimezone()
-    return when.date()
+    return when.astimezone(_rate_timezone(timezone)).date()
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -115,7 +127,7 @@ def convert(
         when = when.astimezone()
 
     code = currency.strip().upper()
-    rate_date = rate_date_for(when)
+    rate_date = rate_date_for(when, table.timezone)
     quotes = table.rates.get(rate_date)
     if quotes is None:
         available = ", ".join(day.isoformat() for day in sorted(table.rates))
