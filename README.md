@@ -19,7 +19,9 @@ python3 -m unittest discover -s tests -v
 
 Each key under `rates` is a rate date on the rate feed's calendar. The
 `rate_timezone` field says which timezone defines that date; the bundled data
-is UTC, where the day rolls at 00:00 UTC.
+is UTC, where the day rolls at 00:00 UTC. The requested instant is converted
+to that timezone before its date is looked up, so the server's local date is
+never used for rate selection.
 
 `--at` is an ISO-8601 timestamp. Without it the script uses the current server
 wall-clock time. `--data` selects another rate table.

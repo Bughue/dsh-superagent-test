@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -46,6 +49,44 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(result.rate, Decimal("0.0484"))
         self.assertEqual(result.converted, Decimal("484.00"))
 
+    def test_utc_source_uses_previous_utc_day_before_shanghai_dawn(self) -> None:
+        result = self.convert("100", "USD", "2026-12-22T01:00:00+08:00")
+        self.assertEqual(result.rate_date.isoformat(), "2026-12-21")
+        self.assertEqual(result.rate, Decimal("7.1400"))
+
+    def test_utc_source_uses_previous_utc_day_after_shanghai_midnight(self) -> None:
+        result = self.convert("100", "USD", "2026-12-23T00:30:00+08:00")
+        self.assertEqual(result.rate_date.isoformat(), "2026-12-22")
+        self.assertEqual(result.rate, Decimal("7.1600"))
+
+    def test_utc_source_rolls_forward_for_new_york_evening(self) -> None:
+        result = self.convert("100", "USD", "2026-12-21T23:00:00-05:00")
+        self.assertEqual(result.rate_date.isoformat(), "2026-12-22")
+        self.assertEqual(result.rate, Decimal("7.1600"))
+
+    def test_table_timezone_defines_calendar_day(self) -> None:
+        table = fx.RateTable(
+            base=self.table.base,
+            timezone="Asia/Shanghai",
+            rates=self.table.rates,
+        )
+        result = fx.convert(
+            Decimal("100"), "USD", at("2026-12-21T17:00:00+00:00"), table
+        )
+        self.assertEqual(result.rate_date.isoformat(), "2026-12-22")
+        self.assertEqual(result.rate, Decimal("7.1600"))
+
+    def test_unknown_rate_timezone_is_rejected(self) -> None:
+        table = fx.RateTable(
+            base=self.table.base,
+            timezone="Not/AZone",
+            rates=self.table.rates,
+        )
+        with self.assertRaises(fx.FxError):
+            fx.convert(
+                Decimal("100"), "USD", at("2026-12-22T12:00:00+08:00"), table
+            )
+
     def test_each_quoted_day_uses_its_own_row(self) -> None:
         for raw_day, quotes in self.table.rates.items():
             with self.subTest(day=raw_day.isoformat()):
@@ -82,12 +123,15 @@ class ConversionTests(unittest.TestCase):
 
 
 class CommandLineTests(unittest.TestCase):
-    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_cli(
+        self, *args: str, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(ROOT / "fx.py"), *args],
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
 
     def test_cli_prints_plain_result(self) -> None:
@@ -108,6 +152,50 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(payload["converted"], "716.00")
         self.assertEqual(payload["rate_date"], "2026-12-22")
         self.assertEqual(payload["rate_timezone"], "UTC")
+
+    def test_cli_reported_repro_returns_full_expected_payload(self) -> None:
+        done = self.run_cli(
+            "100", "USD", "--at", "2026-12-22T12:00:00+08:00", "--json"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            json.loads(done.stdout),
+            {
+                "amount": "100.00",
+                "currency": "USD",
+                "rate": "7.1600",
+                "converted": "716.00",
+                "base": "CNY",
+                "rate_date": "2026-12-22",
+                "rate_timezone": "UTC",
+            },
+        )
+
+    def test_cli_json_crosses_utc_date_boundary(self) -> None:
+        done = self.run_cli(
+            "100", "USD", "--at", "2026-12-22T01:00:00+08:00", "--json"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["rate_date"], "2026-12-21")
+        self.assertEqual(payload["rate"], "7.1400")
+        self.assertEqual(payload["converted"], "714.00")
+        self.assertEqual(payload["rate_timezone"], "UTC")
+
+    def test_cli_naive_timestamp_uses_rate_source_date(self) -> None:
+        env = dict(os.environ, TZ="Asia/Shanghai")
+        done = self.run_cli(
+            "100",
+            "USD",
+            "--at",
+            "2026-12-23T00:30:00",
+            "--json",
+            env=env,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["rate_date"], "2026-12-22")
+        self.assertEqual(payload["rate"], "7.1600")
 
     def test_cli_verbose_logs_selected_date(self) -> None:
         done = self.run_cli(
