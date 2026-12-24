@@ -153,6 +153,35 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(payload["rate_date"], "2026-12-22")
         self.assertEqual(payload["rate_timezone"], "UTC")
 
+    def test_cli_reported_repro_returns_full_expected_payload(self) -> None:
+        done = self.run_cli(
+            "100", "USD", "--at", "2026-12-22T12:00:00+08:00", "--json"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(
+            json.loads(done.stdout),
+            {
+                "amount": "100.00",
+                "currency": "USD",
+                "rate": "7.1600",
+                "converted": "716.00",
+                "base": "CNY",
+                "rate_date": "2026-12-22",
+                "rate_timezone": "UTC",
+            },
+        )
+
+    def test_cli_json_crosses_utc_date_boundary(self) -> None:
+        done = self.run_cli(
+            "100", "USD", "--at", "2026-12-22T01:00:00+08:00", "--json"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["rate_date"], "2026-12-21")
+        self.assertEqual(payload["rate"], "7.1400")
+        self.assertEqual(payload["converted"], "714.00")
+        self.assertEqual(payload["rate_timezone"], "UTC")
+
     def test_cli_naive_timestamp_uses_rate_source_date(self) -> None:
         env = dict(os.environ, TZ="Asia/Shanghai")
         done = self.run_cli(
